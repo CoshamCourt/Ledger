@@ -447,6 +447,26 @@
     );
   }
 
+  // A sign-in can fail because the details were wrong, or because the browser
+  // could not reach the database at all. Only the second should tell people to
+  // wait and try again — a wrong password still needs to say so plainly.
+  // Browsers word the unreachable case differently, and a server-side failure
+  // can arrive with no readable message at all, so several forms are checked.
+  var CONNECTION_PROBLEM_MESSAGE =
+    "Could not reach the ledger database. This is usually temporary — please wait a minute and try again. " +
+    "If it keeps happening, check that other websites are loading.";
+
+  function isConnectionProblem(error) {
+    if (!error) return false;
+    if (error.name === "AuthRetryableFetchError") return true;
+    if (typeof error.status === "number" && error.status >= 500) return true;
+    var m = (error.message || "").toLowerCase();
+    return m.indexOf("failed to fetch") !== -1          // Chrome, Edge
+      || m.indexOf("networkerror") !== -1               // Firefox
+      || m.indexOf("load failed") !== -1                // Safari
+      || m.indexOf("network request failed") !== -1;
+  }
+
   function LoginScreen() {
     var _email = React.useState(""); var email = _email[0], setEmail = _email[1];
     var _password = React.useState(""); var password = _password[0], setPassword = _password[1];
@@ -458,10 +478,22 @@
       setError("");
       if (!email.trim() || !password) { setError("Please enter your email and password."); return; }
       setBusy(true);
-      sb.auth.signInWithPassword({ email: email.trim(), password: password }).then(function (res) {
-        setBusy(false);
-        if (res.error) setError("Could not sign in: " + res.error.message);
-      });
+      sb.auth.signInWithPassword({ email: email.trim(), password: password })
+        .then(function (res) {
+          setBusy(false);
+          if (res.error) {
+            setError(isConnectionProblem(res.error)
+              ? CONNECTION_PROBLEM_MESSAGE
+              : "Could not sign in: " + res.error.message);
+          }
+        })
+        .catch(function (e) {
+          // Without this the button would stay on "Signing in..." for good.
+          setBusy(false);
+          setError(isConnectionProblem(e)
+            ? CONNECTION_PROBLEM_MESSAGE
+            : "Could not sign in: " + ((e && e.message) || "unexpected error"));
+        });
     }
 
     return h("div", { className: "min-h-screen bg-slate-50 flex items-center justify-center p-4" },
