@@ -388,7 +388,7 @@
         .then(function (res) {
           if (cancelled) return;
           if (res.error) {
-            setRoleError("Could not check your account permissions. " + res.error.message);
+            setRoleError(failureMessage("Could not check your account permissions.", res.error));
             setRole(null);
           } else if (!res.data) {
             setRoleError("Your account hasn't been given access to the ledger yet. Please ask an administrator to set up your permissions.");
@@ -399,7 +399,7 @@
         })
         .catch(function (e) {
           if (cancelled) return;
-          setRoleError("Could not check your account permissions. " + e.message);
+          setRoleError(failureMessage("Could not check your account permissions.", e));
           setRole(null);
         })
         .finally(function () { if (!cancelled) setRoleLoading(false); });
@@ -447,14 +447,19 @@
     );
   }
 
-  // A sign-in can fail because the details were wrong, or because the browser
-  // could not reach the database at all. Only the second should tell people to
-  // wait and try again — a wrong password still needs to say so plainly.
-  // Browsers word the unreachable case differently, and a server-side failure
-  // can arrive with no readable message at all, so several forms are checked.
+  // Used throughout the app, not just at sign-in. A request can fail because
+  // the database refused it, or because the browser could not reach it at all.
+  // Only the second should tell people to wait and try again — anything else
+  // keeps its own reason, so a real problem is never hidden behind a generic
+  // message. Browsers word the unreachable case differently, and a server-side
+  // failure can arrive with no readable message at all, so several forms are
+  // checked.
   var CONNECTION_PROBLEM_MESSAGE =
     "Could not reach the ledger database. This is usually temporary — please wait a minute and try again. " +
     "If it keeps happening, check that other websites are loading.";
+  var CONNECTION_PROBLEM_SAVING =
+    "Could not reach the ledger database, so your change was not saved. " +
+    "This is usually temporary — please wait a minute and try again.";
 
   function isConnectionProblem(error) {
     if (!error) return false;
@@ -465,6 +470,18 @@
       || m.indexOf("networkerror") !== -1               // Firefox
       || m.indexOf("load failed") !== -1                // Safari
       || m.indexOf("network request failed") !== -1;
+  }
+
+  // For something that failed to load.
+  function failureMessage(whatFailed, error) {
+    if (isConnectionProblem(error)) return CONNECTION_PROBLEM_MESSAGE;
+    return whatFailed + " " + ((error && error.message) || "unexpected error");
+  }
+
+  // For something that failed to save, where saying so is the important part.
+  function saveFailureMessage(whatFailed, error) {
+    if (isConnectionProblem(error)) return CONNECTION_PROBLEM_SAVING;
+    return whatFailed + " " + ((error && error.message) || "unexpected error");
   }
 
   function LoginScreen() {
@@ -539,7 +556,7 @@
       setError("");
       sb.from("balance_summary").select("*").then(function (res) {
         setLoading(false);
-        if (res.error) { setError("Could not load balances. " + res.error.message); return; }
+        if (res.error) { setError(failureMessage("Could not load balances.", res.error)); return; }
         setRows((res.data || []).slice().sort(compareRooms));
       });
     }
@@ -662,7 +679,7 @@
         var residents = (residentsRes.data || []).map(function (r) { return residentFromRow(r, txRows); });
         setData({ residents: residents });
       } catch (e) {
-        setLoadError("Could not load ledger data from the server. " + e.message);
+        setLoadError(failureMessage("Could not load ledger data from the server.", e));
       } finally {
         setLoading(false);
       }
@@ -746,7 +763,7 @@
         family_name: (payload.familyName || "").trim(),
         family_email: (payload.familyEmail || "").trim()
       }).select().single();
-      if (res.error) { flashStatus("error"); window.alert("Could not add the resident. " + res.error.message); return; }
+      if (res.error) { flashStatus("error"); window.alert(saveFailureMessage("Could not add the resident.", res.error)); return; }
       var resident = residentFromRow(res.data, []);
       recordAudit(props.userEmail, "Resident added", resident.name, "Room " + resident.room);
       setData(function (d) { return Object.assign({}, d, { residents: d.residents.concat([resident]) }); });
@@ -765,7 +782,7 @@
         family_name: (payload.familyName || "").trim(),
         family_email: (payload.familyEmail || "").trim()
       }).eq("id", id).select().single();
-      if (res.error) { flashStatus("error"); window.alert("Could not save the changes. " + res.error.message); return; }
+      if (res.error) { flashStatus("error"); window.alert(saveFailureMessage("Could not save the changes.", res.error)); return; }
       var updated = res.data;
       if (before) {
         var changes = [];
@@ -795,7 +812,7 @@
         return { resident_id: id, date: tx.date, reason: tx.reason, type: tx.type, amount: tx.amount, receipt: tx.receipt || "", staff: props.roleLabel };
       });
       var res = await sb.from("transactions").insert(rows).select();
-      if (res.error) { flashStatus("error"); window.alert("Could not add the bulk transaction. " + res.error.message); return; }
+      if (res.error) { flashStatus("error"); window.alert(saveFailureMessage("Could not add the bulk transaction.", res.error)); return; }
       var byResident = {};
       var nameById = {};
       residents.forEach(function (r) { nameById[r.id] = r.name; });
@@ -820,7 +837,7 @@
     async function setArchived(id, archived) {
       flashStatus("saving");
       var res = await sb.from("residents").update({ archived: archived }).eq("id", id);
-      if (res.error) { flashStatus("error"); window.alert("Could not update the archive status. " + res.error.message); setConfirmArchive(false); return; }
+      if (res.error) { flashStatus("error"); window.alert(saveFailureMessage("Could not update the archive status.", res.error)); setConfirmArchive(false); return; }
       var archivedName = null;
       residents.forEach(function (r) { if (r.id === id) archivedName = r.name; });
       recordAudit(props.userEmail, archived ? "Resident archived" : "Resident restored", archivedName, null);
@@ -839,7 +856,7 @@
         resident_id: residentId, date: tx.date, reason: tx.reason,
         type: tx.type, amount: tx.amount, receipt: tx.receipt || "", staff: props.roleLabel
       }).select().single();
-      if (res.error) { flashStatus("error"); window.alert("Could not add the transaction. " + res.error.message); return; }
+      if (res.error) { flashStatus("error"); window.alert(saveFailureMessage("Could not add the transaction.", res.error)); return; }
       var newTx = txFromRow(res.data);
       var addedForName = null;
       residents.forEach(function (r) { if (r.id === residentId) addedForName = r.name; });
@@ -866,7 +883,7 @@
         r.transactions.forEach(function (t) { if (t.id === txId) deletedTx = t; });
       });
       var res = await sb.from("transactions").delete().eq("id", txId);
-      if (res.error) { flashStatus("error"); window.alert("Could not delete the transaction. " + res.error.message); setConfirmDeleteTx(null); return; }
+      if (res.error) { flashStatus("error"); window.alert(saveFailureMessage("Could not delete the transaction.", res.error)); setConfirmDeleteTx(null); return; }
       recordAudit(props.userEmail, "Transaction deleted", deletedName, deletedTx ? describeTx(deletedTx) : null);
       setData(function (d) {
         return Object.assign({}, d, {
@@ -977,7 +994,14 @@
         setSelectedId(null);
         window.alert("Backup restored successfully." + settingsNote);
       } catch (e) {
-        window.alert("Restore failed: " + e.message + ". Some data may have been partially imported — please check the resident list before continuing.");
+        // However the restore failed, the warning about a part-finished import
+        // is the important part and must survive.
+        window.alert(
+          (isConnectionProblem(e)
+            ? "Could not reach the ledger database, so the restore did not finish."
+            : "Restore failed: " + ((e && e.message) || "unexpected error") + ".") +
+          " Some data may have been partially imported — please check the resident list before continuing."
+        );
       } finally {
         setImporting(false);
       }
@@ -1637,7 +1661,7 @@
         .then(function (res) {
           if (cancelled) return;
           setLoading(false);
-          if (res.error) { setError("Could not load the audit log. " + res.error.message); return; }
+          if (res.error) { setError(failureMessage("Could not load the audit log.", res.error)); return; }
           setRows(res.data || []);
         });
       return function () { cancelled = true; };
